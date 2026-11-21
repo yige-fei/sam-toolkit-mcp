@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sam-toolkit-local"
+version = "0.1.0"
+description = "Reusable Python library with a local MCP server"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.0,<3.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

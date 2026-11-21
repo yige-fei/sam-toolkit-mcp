@@ -1,0 +1,39 @@
+"""End-to-end MCP test: launches a REAL local server subprocess over stdio."""
+import asyncio
+import os
+import sys
+from pathlib import Path
+from mcp import Client, StdioServerParameters
+
+ROOT = Path(__file__).resolve().parent
+
+
+async def main() -> None:
+    env = dict(os.environ)
+    env["SAM_TOOLKIT_WORKSPACE"] = str(ROOT / "examples")
+    process = StdioServerParameters(
+        command=sys.executable,
+        args=[str(ROOT / "server.py")],
+        env=env,
+    )
+    async with Client(process) as client:
+        tools = await client.list_tools()
+        names = sorted(tool.name for tool in tools.tools)
+        print("Discovered tools:", names)
+        assert "inspect_python" in names and "inspect_csv" in names
+        py = await client.call_tool("inspect_python", {"path": "demo.py"})
+        assert not py.is_error, py.content
+        assert any(item["name"] == "greet" for item in py.structured_content["functions"])
+        print("Python tool result:", py.structured_content)
+        csv_result = await client.call_tool("inspect_csv", {"path": "sales.csv"})
+        assert not csv_result.is_error, csv_result.content
+        assert csv_result.structured_content["rows"] == 3
+        print("CSV tool result:", csv_result.structured_content)
+        blocked = await client.call_tool("inspect_python", {"path": "../server.py"})
+        assert blocked.is_error, blocked.content
+        print("Traversal rejected:", blocked.is_error)
+        print("PASS: real MCP stdio discovery, 2 tool calls, traversal rejection")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

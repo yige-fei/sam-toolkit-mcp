@@ -3,7 +3,7 @@ import os
 from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from sam_toolkit import inspect_python_file, summarize_csv
+from sam_toolkit import SamToolkitError, inspect_python_file, summarize_csv
 
 mcp = MCPServer("SamToolkit", instructions="Read-only Python and CSV inspection within an authorized workspace.")
 
@@ -20,7 +20,7 @@ def inspect_python(path: str) -> dict[str, Any]:
     """Inspect top-level functions/classes in a Python file. Path must be relative to the authorized workspace."""
     try:
         return inspect_python_file(_workspace(), path)
-    except (OSError, ValueError, SyntaxError, UnicodeError) as exc:
+    except SamToolkitError as exc:  # expected; message is client-safe
         raise ToolError(str(exc)) from exc
 
 
@@ -29,7 +29,7 @@ def inspect_csv(path: str) -> dict[str, Any]:
     """Count rows, columns and missing cells in a UTF-8 CSV. Path must be relative to the authorized workspace."""
     try:
         return summarize_csv(_workspace(), path)
-    except (OSError, ValueError, UnicodeError) as exc:
+    except SamToolkitError as exc:  # expected; message is client-safe
         raise ToolError(str(exc)) from exc
 
 

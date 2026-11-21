@@ -1,13 +1,28 @@
 """Static Python code inspection using the standard library AST."""
 import ast
 from pathlib import Path
+from .errors import SamToolkitError
 from .filesystem import safe_workspace_file
 
 
 def inspect_python_file(workspace: str | Path, relative_path: str) -> dict:
     """Describe functions and classes without executing the inspected file."""
     path = safe_workspace_file(workspace, relative_path, ".py")
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=relative_path)
+    try:
+        source = path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SamToolkitError(f"File is not valid UTF-8 text: {relative_path}") from exc
+    except OSError as exc:
+        raise SamToolkitError(f"Cannot read file: {relative_path}") from exc
+    try:
+        tree = ast.parse(source, filename=relative_path)
+    except SyntaxError as exc:
+        where = f" at line {exc.lineno}" if exc.lineno else ""
+        raise SamToolkitError(f"Python syntax error in {relative_path}{where}: {exc.msg}") from exc
+    except ValueError as exc:  # Python 3.11 reports NUL bytes in source as ValueError
+        raise SamToolkitError(f"Not valid Python source: {relative_path}") from exc
+    except (MemoryError, RecursionError) as exc:  # CPython parser nesting limits
+        raise SamToolkitError(f"Python source is too deeply nested to parse: {relative_path}") from exc
     functions = []
     classes = []
     for node in tree.body:

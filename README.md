@@ -86,6 +86,49 @@ Do not use this starter to give an untrusted host access to secrets or private
 repos. When integrating with LocalCodePilot, preserve its current dispatcher,
 permission checks, citation validator, and approved workflow boundaries.
 
+## Error handling
+
+Expected problems (a missing file, a path outside the workspace, a Python
+syntax error, a malformed CSV, a blank workspace setting, and so on) raise
+`SamToolkitError`. Its message names files only by the relative path you passed
+in and never includes absolute filesystem paths. A missing file and a symlink
+pointing outside the workspace give the same message, so error text cannot be
+used to probe for files outside the workspace.
+
+From Python:
+
+```python
+from sam_toolkit import SamToolkitError, inspect_python_file
+
+try:
+    result = inspect_python_file("examples", "demo.py")
+except SamToolkitError as exc:
+    print("Could not inspect:", exc)
+```
+
+`SamToolkitError` is a subclass of `ValueError`, so older code that catches
+`ValueError` keeps working.
+
+Through MCP, `server.py` turns a `SamToolkitError` into a tool error: the client
+receives a result with `isError: true` and text such as
+`Error executing tool inspect_python: File is missing or outside the workspace: nope.py`.
+Any other exception is treated as a bug: the client sees only a generic
+`Error executing tool <name>` message, and the full traceback is logged on the
+server's stderr.
+
+### Known limitations
+
+- **No operating-system sandbox.** The checks are ordinary Python path checks
+  that run in your user account; they are not a container or permission jail.
+- **Not race-free.** A file could be swapped between the check and the read.
+- **Everything in the workspace is readable.** Any `.py` or `.csv` file inside
+  it, including ones that contain secrets, can be returned to the client.
+- **Some message text comes from the file itself.** Python syntax errors and
+  CSV parsing errors repeat the parser's message, which can quote small parts
+  of the file's content.
+- **Server logs may contain absolute paths.** Tracebacks for unexpected errors
+  are written to the server's stderr; treat those logs as private.
+
 ## Project tree
 
 ```
@@ -96,6 +139,7 @@ sam-toolkit-mcp/
 ├── smoke_test.py         # real MCP stdio client -> server test
 ├── src/sam_toolkit/
 │   ├── __init__.py
+│   ├── errors.py          # SamToolkitError
 │   ├── filesystem.py      # workspace checks
 │   ├── code_tools.py      # pure Python library
 │   └── data_tools.py      # pure Python library
@@ -103,7 +147,8 @@ sam-toolkit-mcp/
 │   ├── demo.py
 │   └── sales.csv
 └── tests/
-    └── test_core.py
+    ├── test_core.py       # library tests
+    └── test_server.py     # in-process MCP adapter tests
 ```
 
 ## Next steps after successful tests

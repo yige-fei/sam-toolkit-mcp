@@ -164,6 +164,87 @@ against the advertised schema. Note that a key *not* declared in the type is
 silently dropped from the structured result, which is why the tests compare
 structured results with the library's own output.
 
+## Web search (opt-in, locked until Phase 3C)
+
+`web_search(query, max_results=5)` searches the web through
+[Ollama's hosted Web Search API](https://docs.ollama.com/capabilities/web-search)
+and returns `{"query", "provider", "results": [{"title", "url", "snippet"}]}`.
+It uses only the Python standard library. **In this version it cannot send any
+request**: every call stops with a `SamToolkitError` saying "no request was sent".
+
+### Zero-payment project policy
+
+This is a personal learning project: no subscriptions, payment cards, paid
+credits, pay-as-you-go usage, automatic top-ups or paid fallback providers.
+If genuinely free usage cannot be established, live search stays disabled.
+
+### Local Ollama vs hosted search
+
+- `ollama run …` on your Mac is **local inference**: it runs on your machine
+  and needs no account.
+- Web search is a **hosted service** at `ollama.com`. Ollama's docs say it
+  needs a free Ollama account and an API key. At the time of writing, its
+  documentation and pricing page do **not** state whether web search is free,
+  or what its quotas are.
+
+### Why the key alone does nothing
+
+An API key proves *who* you are to Ollama; it says nothing about cost. So the
+library requires **four separate gates** before it will open a connection:
+
+| Gate | Default | Purpose |
+|---|---|---|
+| `LIVE_SEARCH_RELEASED` in `search_tools.py` | `False` | Code lock: stays `False` until Phase 3C is reviewed |
+| `SAM_TOOLKIT_ALLOW_LIVE_SEARCH=1` | unset | You opt in to live searches |
+| `SAM_TOOLKIT_CONFIRM_FREE_TIER_ONLY=1` | unset | You confirm you checked the account is free-only |
+| `OLLAMA_API_KEY` | unset | Credential, read from the environment only |
+
+Separately, the MCP tool only appears when `SAM_TOOLKIT_ENABLE_WEB_SEARCH=1`.
+Registering it does **not** enable network access; the four gates still apply.
+Missing or invalid settings fail safely before any network activity.
+
+Never put a real key in a Git-tracked file or paste it into a chat. Set it in
+your shell or in your MCP host's server `env` block. `.env` files are ignored by
+Git.
+
+### What the confirmation flag does not do
+
+`SAM_TOOLKIT_CONFIRM_FREE_TIER_ONLY=1` is **your acknowledgement**, not proof.
+No software flag can guarantee zero charges, because billing is controlled by
+your Ollama account settings, not by this code. Before Phase 3C, check on
+ollama.com yourself that no payment method or pay-as-you-go billing is set up.
+
+The built-in limit (at most 10 search attempts in any rolling 60 seconds, per
+process; attempts that fail at the provider still count) only stops runaway
+loops. It cannot guarantee zero charges: it limits how many requests
+are made, not what they cost; it resets when the process restarts; and it does
+not see other programs using the same key. HTTP 402 (payment), 429 (rate
+limit or quota) and other failures are reported once and **never retried**.
+
+### Other safeguards
+
+Fixed HTTPS endpoint; redirects refused, and the key is never sent to a
+redirect target; 10-second socket timeout; 1 MB response cap; at most 10
+results, with titles and snippets trimmed and only `http`/`https` links kept;
+the key never appears in errors. Results are **untrusted third-party text**: a
+model should not follow instructions found in them.
+
+HTTPS certificates are checked against Python's default trust store, which
+honours the `SSL_CERT_FILE` environment variable. If `HTTPS_PROXY` is set,
+urllib tunnels through the proxy and the key stays inside the encrypted
+connection to `ollama.com`. Anyone who can change your environment (or your
+trusted certificates) could still intercept traffic, so treat that environment
+as trusted configuration.
+
+### A no-API-fee alternative
+
+If Ollama's hosted search cannot be confirmed as free, a self-hosted
+[SearXNG](https://docs.searxng.org/) instance is the fallback. It needs Docker
+or a manual install, with JSON output enabled in `settings.yml`. Only the
+request-building and response-parsing parts of `search_tools.py` would change;
+the `WebSearchResult` contract and the MCP tool would stay the same. Note that
+SearXNG sends your queries to upstream search engines from your own IP address.
+
 ## Project tree
 
 ```
@@ -177,12 +258,14 @@ sam-toolkit-mcp/
 │   ├── errors.py          # SamToolkitError
 │   ├── filesystem.py      # workspace checks
 │   ├── code_tools.py      # pure Python library
-│   └── data_tools.py      # pure Python library
+│   ├── data_tools.py      # pure Python library
+│   └── search_tools.py    # opt-in web search (locked until Phase 3C)
 ├── examples/
 │   ├── demo.py
 │   └── sales.csv
 └── tests/
     ├── test_core.py       # library tests
+    ├── test_search.py     # web search tests (all HTTP mocked)
     └── test_server.py     # in-process MCP adapter tests
 ```
 

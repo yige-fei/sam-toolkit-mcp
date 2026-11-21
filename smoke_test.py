@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parent
 async def main() -> None:
     env = dict(os.environ)
     env["SAM_TOOLKIT_WORKSPACE"] = str(ROOT / "examples")
+    # Keep the smoke test fully offline: never register web search or pass a search key.
+    for name in ("SAM_TOOLKIT_ENABLE_WEB_SEARCH", "SAM_TOOLKIT_ALLOW_LIVE_SEARCH",
+                 "SAM_TOOLKIT_CONFIRM_FREE_TIER_ONLY", "OLLAMA_API_KEY"):
+        env.pop(name, None)
     process = StdioServerParameters(
         command=sys.executable,
         args=[str(ROOT / "server.py")],
@@ -21,6 +25,7 @@ async def main() -> None:
         names = sorted(tool.name for tool in tools.tools)
         print("Discovered tools:", names)
         assert "inspect_python" in names and "inspect_csv" in names
+        assert "web_search" not in names, "web search must stay unregistered in the offline smoke test"
         required = {tool.name: set((tool.output_schema or {}).get("required", [])) for tool in tools.tools}
         assert required["inspect_python"] == {"file", "functions", "classes"}, required
         assert required["inspect_csv"] == {"file", "rows", "columns", "missing_values"}, required

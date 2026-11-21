@@ -1,4 +1,5 @@
 """MCP adapter tests: an in-process MCP client talks to the real server object."""
+import importlib
 import json
 import os
 import sys
@@ -8,7 +9,15 @@ from pathlib import Path
 from unittest import mock
 from jsonschema.validators import validator_for  # already required by the mcp package
 from mcp import Client
-from sam_toolkit import inspect_python_file, summarize_csv
+from sam_toolkit import inspect_python_file, search_tools, summarize_csv
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # shared fakes live in test_search.py
+from test_search import (EXPECTED_HITS, FAKE_KEY, LIVE_ENV, SAMPLE_RESULTS, SEARCH_ENV_NAMES,  # noqa: E402
+                         FakeResponse, NetworkGuard, http_error, ollama_body)
+
+# Web-search settings from the developer's shell must not change which tools these tests see.
+for _name in SEARCH_ENV_NAMES:
+    os.environ.pop(_name, None)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make server.py importable
 import server  # noqa: E402
@@ -219,6 +228,117 @@ class OutputSchemaTests(unittest.IsolatedAsyncioTestCase):
                 result = await client.call_tool(tool, {"path": path})
                 self.assertTrue(result.is_error, (tool, path))
                 self.assertIsNone(result.structured_content)
+
+
+class WebSearchToolTests(unittest.IsolatedAsyncioTestCase):
+    """The opt-in web_search MCP tool. HTTP is mocked and sockets are guarded."""
+
+    def setUp(self):
+        self.guard = NetworkGuard()
+        self.guard.install(self)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in SEARCH_ENV_NAMES:
+            os.environ.pop(name, None)
+        search_tools._recent_calls.clear()
+        self.addCleanup(search_tools._recent_calls.clear)
+        patcher = mock.patch.object(search_tools, "_open_url")
+        self.open_url = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.load_server, False)  # leave the default (disabled) server for other tests
+
+    def tearDown(self):
+        self.assertEqual(self.guard.attempts, [], "real network access was attempted")
+
+    def load_server(self, register_web_search: bool):
+        """Re-import server.py the way an MCP host would start it, with or without the opt-in flag."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SAM_TOOLKIT_ENABLE_WEB_SEARCH", None)
+            if register_web_search:
+                os.environ["SAM_TOOLKIT_ENABLE_WEB_SEARCH"] = "1"
+            importlib.reload(server)
+        return server.mcp
+
+    async def list_tools(self, mcp_server):
+        async with Client(mcp_server) as client:
+            return {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    async def search(self, mcp_server, arguments):
+        async with Client(mcp_server) as client:
+            return await client.call_tool("web_search", arguments)
+
+    async def test_not_registered_by_default_even_with_key_and_live_flags(self):
+        os.environ.update(LIVE_ENV)
+        self.assertEqual(set(await self.list_tools(self.load_server(False))), {"inspect_python", "inspect_csv"})
+
+    async def test_registration_alone_does_not_enable_network_access(self):
+        mcp_server = self.load_server(True)
+        self.assertIn("web_search", await self.list_tools(mcp_server))
+        result = await self.search(mcp_server, {"query": "python"})
+        self.assertTrue(result.is_error)
+        self.assertIn("locked", result.content[0].text)
+        self.assertIn("no request was sent", result.content[0].text)
+        self.open_url.assert_not_called()
+
+    async def test_registration_plus_api_key_still_blocked_without_live_flags(self):
+        mcp_server = self.load_server(True)
+        os.environ["OLLAMA_API_KEY"] = FAKE_KEY
+        with mock.patch.object(search_tools, "LIVE_SEARCH_RELEASED", True):
+            result = await self.search(mcp_server, {"query": "python"})
+        self.assertTrue(result.is_error)
+        self.assertIn("SAM_TOOLKIT_ALLOW_LIVE_SEARCH", result.content[0].text)
+        self.open_url.assert_not_called()
+
+    async def test_schemas_for_new_and_existing_tools(self):
+        tools = await self.list_tools(self.load_server(True))
+        self.assertEqual(set(tools), {"inspect_python", "inspect_csv", "web_search"})
+        inputs = tools["web_search"].input_schema
+        self.assertEqual(set(inputs["properties"]), {"query", "max_results"})
+        self.assertEqual(inputs["required"], ["query"])
+        self.assertEqual(inputs["properties"]["query"].get("type"), "string")
+        self.assertEqual(inputs["properties"]["max_results"].get("type"), "integer")
+        self.assertEqual(inputs["properties"]["max_results"].get("default"), 5)
+        output = tools["web_search"].output_schema
+        self.assertEqual(set(output["required"]), {"query", "provider", "results"})
+        results = resolve(output["properties"]["results"], output)
+        self.assertEqual(results.get("type"), "array")
+        hit = resolve(results["items"], output)
+        self.assertEqual(set(hit["required"]), {"title", "url", "snippet"})
+        for key in ("title", "url", "snippet"):
+            self.assertEqual(resolve(hit["properties"][key], output).get("type"), "string")
+        self.assertEqual(set(tools["inspect_python"].output_schema["required"]), {"file", "functions", "classes"})
+        self.assertEqual(set(tools["inspect_csv"].output_schema["required"]), {"file", "rows", "columns", "missing_values"})
+
+    async def test_simulated_live_call_returns_typed_structured_content(self):
+        mcp_server = self.load_server(True)
+        tools = await self.list_tools(mcp_server)
+        os.environ.update(LIVE_ENV)
+        self.open_url.return_value = FakeResponse(ollama_body(SAMPLE_RESULTS))
+        with mock.patch.object(search_tools, "LIVE_SEARCH_RELEASED", True):
+            result = await self.search(mcp_server, {"query": "python typeddict", "max_results": 2})
+        expected = {"query": "python typeddict", "provider": "ollama", "results": EXPECTED_HITS}
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual(result.structured_content, expected)
+        self.assertEqual(json.loads(result.content[0].text), expected)
+        schema = tools["web_search"].output_schema
+        validator_for(schema)(schema).validate(result.structured_content)
+        self.open_url.assert_called_once()
+        self.assertNotIn(FAKE_KEY, result.content[0].text)
+
+    async def test_expected_failures_become_mcp_tool_errors(self):
+        mcp_server = self.load_server(True)
+        os.environ.update(LIVE_ENV)
+        self.open_url.side_effect = http_error(429)
+        with mock.patch.object(search_tools, "LIVE_SEARCH_RELEASED", True):
+            invalid = await self.search(mcp_server, {"query": "   "})
+            limited = await self.search(mcp_server, {"query": "python"})
+        self.assertTrue(invalid.is_error)
+        self.assertIn("must not be empty", invalid.content[0].text)
+        self.assertTrue(limited.is_error)
+        self.assertIn("rate limit or quota", limited.content[0].text)
+        self.assertNotIn(FAKE_KEY, limited.content[0].text)
+        self.open_url.assert_called_once()  # the invalid query never reached HTTP; the 429 was not retried
 
 
 if __name__ == "__main__":

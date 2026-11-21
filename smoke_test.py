@@ -21,6 +21,10 @@ async def main() -> None:
         names = sorted(tool.name for tool in tools.tools)
         print("Discovered tools:", names)
         assert "inspect_python" in names and "inspect_csv" in names
+        required = {tool.name: set((tool.output_schema or {}).get("required", [])) for tool in tools.tools}
+        assert required["inspect_python"] == {"file", "functions", "classes"}, required
+        assert required["inspect_csv"] == {"file", "rows", "columns", "missing_values"}, required
+        print("Typed output schemas published:", sorted(required))
         py = await client.call_tool("inspect_python", {"path": "demo.py"})
         assert not py.is_error, py.content
         assert any(item["name"] == "greet" for item in py.structured_content["functions"])

@@ -1,11 +1,14 @@
 """MCP adapter tests: an in-process MCP client talks to the real server object."""
+import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from jsonschema.validators import validator_for  # already required by the mcp package
 from mcp import Client
+from sam_toolkit import inspect_python_file, summarize_csv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # make server.py importable
 import server  # noqa: E402
@@ -106,6 +109,116 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertLogs(level="ERROR"):
                 text = self.assert_safe_text(await self.call("inspect_python", "demo.py"))
         self.assertNotIn("internal detail", text)
+
+
+def resolve(schema, root_schema):
+    """Follow local "$ref" pointers so tests do not depend on generated definition names."""
+    while "$ref" in schema:
+        node = root_schema
+        for part in schema["$ref"].removeprefix("#/").split("/"):
+            node = node[part]
+        schema = node
+    return schema
+
+
+class OutputSchemaTests(unittest.IsolatedAsyncioTestCase):
+    """Published output schemas are precise and match what the tools actually return."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "sample.py").write_text(
+            "import asyncio\n\n"
+            "def plain():\n    pass\n\n"
+            "async def fetch():\n    pass\n\n"
+            "class Service:\n    def start(self):\n        pass\n\n    async def stop(self):\n        pass\n",
+            encoding="utf-8",
+        )
+        (self.root / "data.csv").write_text("name,score\nAda,\nGrace,9\n", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"SAM_TOOLKIT_WORKSPACE": str(self.root)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    async def list_tools(self):
+        async with Client(server.mcp) as client:
+            return {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    def assert_property(self, root_schema, name, json_type):
+        prop = resolve(root_schema["properties"][name], root_schema)
+        self.assertEqual(prop.get("type"), json_type, f"{name}: {prop}")
+        return prop
+
+    async def test_both_tools_publish_meaningful_object_schemas(self):
+        tools = await self.list_tools()
+        expected = {
+            "inspect_python": {"file", "functions", "classes"},
+            "inspect_csv": {"file", "rows", "columns", "missing_values"},
+        }
+        self.assertEqual(set(tools), set(expected))
+        for name, keys in expected.items():
+            schema = tools[name].output_schema
+            self.assertIsNotNone(schema, name)
+            self.assertEqual(schema.get("type"), "object")
+            self.assertEqual(set(schema.get("required", [])), keys)
+            self.assertEqual(set(schema.get("properties", {})), keys)
+
+    async def test_python_schema_declares_nested_types(self):
+        schema = (await self.list_tools())["inspect_python"].output_schema
+        self.assert_property(schema, "file", "string")
+        functions = self.assert_property(schema, "functions", "array")
+        function = resolve(functions["items"], schema)
+        self.assertEqual(set(function["required"]), {"name", "line", "async"})
+        for key, json_type in {"name": "string", "line": "integer", "async": "boolean"}.items():
+            self.assert_property(function, key, json_type)
+        classes = self.assert_property(schema, "classes", "array")
+        cls = resolve(classes["items"], schema)
+        self.assertEqual(set(cls["required"]), {"name", "line", "methods"})
+        self.assert_property(cls, "name", "string")
+        self.assert_property(cls, "line", "integer")
+        methods = self.assert_property(cls, "methods", "array")
+        self.assertEqual(methods["items"].get("type"), "string")
+
+    async def test_csv_schema_declares_value_types(self):
+        schema = (await self.list_tools())["inspect_csv"].output_schema
+        self.assert_property(schema, "file", "string")
+        self.assert_property(schema, "rows", "integer")
+        columns = self.assert_property(schema, "columns", "array")
+        self.assertEqual(columns["items"].get("type"), "string")
+        missing = self.assert_property(schema, "missing_values", "object")
+        self.assertEqual(missing["additionalProperties"].get("type"), "integer")
+
+    async def test_structured_content_preserves_results_and_satisfies_schema(self):
+        tools = await self.list_tools()
+        cases = [
+            ("inspect_python", "sample.py", inspect_python_file(self.root, "sample.py")),
+            ("inspect_csv", "data.csv", summarize_csv(self.root, "data.csv")),
+        ]
+        # Spot-check the library output itself so this test is not comparing two wrong values.
+        self.assertEqual(cases[0][2], {
+            "file": "sample.py",
+            "functions": [{"name": "plain", "line": 3, "async": False}, {"name": "fetch", "line": 6, "async": True}],
+            "classes": [{"name": "Service", "line": 9, "methods": ["start", "stop"]}],
+        })
+        self.assertEqual(cases[1][2], {
+            "file": "data.csv", "rows": 2, "columns": ["name", "score"], "missing_values": {"name": 0, "score": 1},
+        })
+        async with Client(server.mcp) as client:
+            for tool, path, library_result in cases:
+                result = await client.call_tool(tool, {"path": path})
+                self.assertFalse(result.is_error, tool)
+                self.assertEqual(result.structured_content, library_result)
+                self.assertEqual(json.loads(result.content[0].text), library_result)
+                schema = tools[tool].output_schema
+                validator_for(schema)(schema).validate(result.structured_content)
+
+    async def test_invalid_paths_still_return_tool_errors(self):
+        async with Client(server.mcp) as client:
+            for tool, path in [("inspect_python", "../x.py"), ("inspect_python", "nope.py"),
+                               ("inspect_csv", "../x.csv"), ("inspect_csv", "nope.csv")]:
+                result = await client.call_tool(tool, {"path": path})
+                self.assertTrue(result.is_error, (tool, path))
+                self.assertIsNone(result.structured_content)
 
 
 if __name__ == "__main__":

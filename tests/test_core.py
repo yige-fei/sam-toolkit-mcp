@@ -1,8 +1,22 @@
 import contextlib
+import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
-from sam_toolkit import SamToolkitError, inspect_python_file, summarize_csv
+from typing import get_type_hints
+from sam_toolkit import (
+    CsvSummary,
+    PythonClassInfo,
+    PythonFunctionInfo,
+    PythonInspectionResult,
+    SamToolkitError,
+    inspect_python_file,
+    summarize_csv,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class CoreTests(unittest.TestCase):
@@ -170,6 +184,43 @@ class ErrorContractTests(unittest.TestCase):
     def test_invalid_utf8_csv(self):
         (self.root / "latin.csv").write_bytes(b"a\n\xe9\n")
         self.assert_safe_error(summarize_csv, "latin.csv")
+
+
+class ResultTypeTests(unittest.TestCase):
+    """The declared TypedDicts describe exactly the keys the functions return."""
+
+    def test_annotations_match_actual_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "s.py").write_text("async def a():\n    pass\n\nclass C:\n    def m(self):\n        pass\n", encoding="utf-8")
+            (root / "d.csv").write_text("x\n1\n", encoding="utf-8")
+            py = inspect_python_file(root, "s.py")
+            data = summarize_csv(root, "d.csv")
+        self.assertIs(get_type_hints(inspect_python_file)["return"], PythonInspectionResult)
+        self.assertIs(get_type_hints(summarize_csv)["return"], CsvSummary)
+        self.assertEqual(set(py), PythonInspectionResult.__required_keys__)
+        self.assertEqual(set(py["functions"][0]), PythonFunctionInfo.__required_keys__)
+        self.assertEqual(set(py["classes"][0]), PythonClassInfo.__required_keys__)
+        self.assertEqual(set(data), CsvSummary.__required_keys__)
+
+
+class PackagingTests(unittest.TestCase):
+    def test_library_imports_without_mcp_or_pydantic(self):
+        code = (
+            "import sys, sam_toolkit; "
+            "print(sorted({m.split('.')[0] for m in sys.modules} & {'mcp', 'pydantic', 'pydantic_core', 'typing_extensions'}))"
+        )
+        output = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(output.strip(), "[]")
+
+    def test_no_new_dependencies(self):
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        self.assertEqual(project["dependencies"], ["mcp>=2.0,<3.0"])
+
+    def test_declares_python_312_minimum(self):
+        # pydantic only builds schemas from stdlib typing.TypedDict on Python 3.12+.
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        self.assertEqual(project["requires-python"], ">=3.12")
 
 
 if __name__ == "__main__":

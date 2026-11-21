@@ -15,7 +15,7 @@ Download `SamToolkit_Fresh_Start.zip` to Downloads. Extract into
 
 ## Prerequisites
 
-- macOS terminal, Python 3.11+ (Python 3.12 recommended)
+- macOS terminal, Python 3.12+ (typed MCP output schemas rely on 3.12's `typing.TypedDict`)
 - Internet access once to install Python dependencies
 - No Docker, Node.js, Ollama, or cloud accounts needed for core tests or MCP smoke test
 
@@ -128,6 +128,41 @@ server's stderr.
   of the file's content.
 - **Server logs may contain absolute paths.** Tracebacks for unexpected errors
   are written to the server's stderr; treat those logs as private.
+
+## Typed results and output schemas
+
+Each library function declares the shape of its result with a **`TypedDict`**:
+a standard-library way to describe "a plain `dict` with these keys and these
+value types". The results are still ordinary dictionaries.
+
+| Function | Result type | Keys |
+|---|---|---|
+| `inspect_python_file` | `PythonInspectionResult` | `file`, `functions` (list of `PythonFunctionInfo`: `name`, `line`, `async`), `classes` (list of `PythonClassInfo`: `name`, `line`, `methods`) |
+| `summarize_csv` | `CsvSummary` | `file`, `rows`, `columns`, `missing_values` |
+
+```python
+from sam_toolkit import CsvSummary, summarize_csv
+
+summary: CsvSummary = summarize_csv("examples", "sales.csv")
+print(summary["rows"])  # 3
+```
+
+**Output schemas.** When an MCP client lists tools, each tool advertises a
+JSON Schema for its result (`outputSchema`). The MCP SDK builds it from the
+`TypedDict` return annotations in `server.py`, so clients and LLM hosts can see
+exactly which fields come back and their types, instead of "some object".
+
+**The library still works without MCP.** The types use only the standard
+`typing` module; importing `sam_toolkit` loads no MCP or pydantic code.
+
+**Type hints are not runtime checks.** Python does not enforce a `TypedDict`
+when the function runs; tools such as mypy or pyright check it while you
+develop. Validation happens only at the MCP boundary: the server checks each
+result against the schema before sending it (a missing or wrong-typed field
+becomes a generic tool error), and the official MCP client checks the result
+against the advertised schema. Note that a key *not* declared in the type is
+silently dropped from the structured result, which is why the tests compare
+structured results with the library's own output.
 
 ## Project tree
 

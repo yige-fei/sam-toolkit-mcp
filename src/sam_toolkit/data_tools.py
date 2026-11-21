@@ -1,11 +1,19 @@
 """Simple, dependency-free CSV inspection (no arbitrary code execution)."""
 import csv
 from pathlib import Path
+from typing import TypedDict
 from .errors import SamToolkitError
 from .filesystem import safe_workspace_file
 
 
-def summarize_csv(workspace: str | Path, relative_path: str) -> dict:
+class CsvSummary(TypedDict):
+    file: str
+    rows: int
+    columns: list[str]
+    missing_values: dict[str, int]
+
+
+def summarize_csv(workspace: str | Path, relative_path: str) -> CsvSummary:
     """Count data rows and missing (empty) cells in a small UTF-8 CSV."""
     path = safe_workspace_file(workspace, relative_path, ".csv")
     try:

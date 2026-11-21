@@ -1,9 +1,8 @@
 """Thin MCP adapter around the standalone sam_toolkit library."""
 import os
-from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from sam_toolkit import SamToolkitError, inspect_python_file, summarize_csv
+from sam_toolkit import CsvSummary, PythonInspectionResult, SamToolkitError, inspect_python_file, summarize_csv
 
 mcp = MCPServer("SamToolkit", instructions="Read-only Python and CSV inspection within an authorized workspace.")
 
@@ -16,7 +15,7 @@ def _workspace() -> str:
 
 
 @mcp.tool()
-def inspect_python(path: str) -> dict[str, Any]:
+def inspect_python(path: str) -> PythonInspectionResult:
     """Inspect top-level functions/classes in a Python file. Path must be relative to the authorized workspace."""
     try:
         return inspect_python_file(_workspace(), path)
@@ -25,7 +24,7 @@ def inspect_python(path: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def inspect_csv(path: str) -> dict[str, Any]:
+def inspect_csv(path: str) -> CsvSummary:
     """Count rows, columns and missing cells in a UTF-8 CSV. Path must be relative to the authorized workspace."""
     try:
         return summarize_csv(_workspace(), path)

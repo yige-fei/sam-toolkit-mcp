@@ -1,41 +1,55 @@
 # SamToolkit — Reusable Python Library + MCP server
 
-This fresh starter was written for the local Apple Silicon / Python 3.12 workflow.
-It does **not** modify LocalCodePilot, MiniFinLM, or earlier MCP experiments.
+A small Python library with two read-only file tools, `inspect_python` and `inspect_csv`, plus a thin
+[MCP](https://modelcontextprotocol.io) server (stdio) that exposes them.
 
-The architecture is **core library -> thin MCP adapter -> MCP client (later LLM host)**.
+The architecture is **core library -> thin MCP adapter -> MCP client**.
+
+It is the tool provider for the supervised agent in
+[langchain-harness-lab](https://github.com/yige-fei/langchain-harness-lab), which in turn powers the
+AI Agent mode of [LocalCodePilot](https://github.com/yige-fei/Local-Code-Pilot). The library and the
+server work on their own, without either of those projects.
+
+**Status:** a personal project, v0.1.0, tested on one machine (macOS 14.4, Apple Silicon, Python 3.12.6).
+A fresh install from a `git clone` has not been verified (see [Limitations](#known-limitations)).
 
 ## Where to put it
 
-Download `SamToolkit_Fresh_Start.zip` to Downloads. Extract into
-`~/MCP-Toolbox` so the resulting repository is at:
-`~/MCP-Toolbox/sam-toolkit-mcp`.
+On its own, SamToolkit can live anywhere. **When used with langchain-harness-lab** (and so with
+LocalCodePilot's AI Agent mode), it must be at this exact path, because the harness hardcodes it:
 
-**Avoid extracting the ZIP inside LocalCodePilot or MiniFinLM.**
+```
+~/MCP-Toolbox/sam-toolkit-mcp/          this repository
+~/MCP-Toolbox/sam-toolkit-mcp/.venv/    its own virtual environment (the harness launches server.py with it)
+```
+
+For the harness, create `.venv` with the python.org Python 3.12 installer
+(`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12`). The harness sandbox only allows
+programs from that location to run; see the harness README.
 
 ## Prerequisites
 
-- macOS terminal, Python 3.12+ (typed MCP output schemas rely on 3.12's `typing.TypedDict`)
-- Internet access once to install Python dependencies
-- No Docker, Node.js, Ollama, or cloud accounts needed for core tests or MCP smoke test
+- Python 3.12+ (typed MCP output schemas rely on 3.12's `typing.TypedDict`)
+- Internet access once, to install the one dependency (`mcp>=2,<3`; tested with `mcp` 2.3.0)
+- No Docker, Node.js, Ollama or cloud accounts needed for the tests or the MCP smoke test
 
 ```bash
-mkdir -p ~/MCP-Toolbox
-unzip ~/Downloads/SamToolkit_Fresh_Start.zip -d ~/MCP-Toolbox
+git clone https://github.com/yige-fei/sam-toolkit-mcp.git ~/MCP-Toolbox/sam-toolkit-mcp
 cd ~/MCP-Toolbox/sam-toolkit-mcp
-python3 --version
-python3 -m venv .venv
+/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
 python -m pip install -e .
 python -m unittest discover -s tests -v
 python smoke_test.py
 ```
 
-`pip install -e .` installs the Python package in editable mode and installs
-`mcp>=2,<3`. The `smoke_test.py` launches `server.py` using the MCP SDK client
-and verifies real stdio MCP tool discovery, two tool calls, and rejection of a
-`../` traversal attempt.
+`pip install -e .` installs the package in editable mode, together with `mcp>=2,<3`. `smoke_test.py`
+launches `server.py` through the MCP SDK client. It checks real stdio MCP tool discovery, two tool calls
+and the rejection of a `../` traversal attempt.
+
+Result on 2026-11-26: **80 tests OK**, and the smoke test printed
+`PASS: real MCP stdio discovery, 2 tool calls, traversal rejection`. The web-search tests mock all HTTP,
+so no request is sent.
 
 ## Try the library *without* MCP
 
@@ -128,6 +142,12 @@ server's stderr.
   of the file's content.
 - **Server logs may contain absolute paths.** Tracebacks for unexpected errors
   are written to the server's stderr; treat those logs as private.
+- **Fixed path when used by the harness.** langchain-harness-lab requires
+  `~/MCP-Toolbox/sam-toolkit-mcp` and its `.venv` (see "Where to put it").
+- **Fresh install not verified.** The steps above have not been re-run on a
+  clean machine. What has been verified is that a copy containing only this
+  repository's files passes the full test suite and the smoke test, using the
+  existing environment.
 
 ## Typed results and output schemas
 
@@ -249,6 +269,7 @@ SearXNG sends your queries to upstream search engines from your own IP address.
 
 ```
 sam-toolkit-mcp/
+├── LICENSE               # MIT (this project's source code only)
 ├── pyproject.toml
 ├── README.md
 ├── server.py             # thin MCP wrapper
@@ -269,11 +290,28 @@ sam-toolkit-mcp/
     └── test_server.py     # in-process MCP adapter tests
 ```
 
-## Next steps after successful tests
+## Implemented and not implemented
 
-1. Start a Git repository here (`git init`), commit this working baseline.
-2. Add library functions + tests first, then expose approved ones as MCP tools.
-3. Add an MCP client adapter into LocalCodePilot *only after reviewing its
-   current tool-dispatch/approval architecture*, and keep existing tests green.
-4. Only then experiment with Qwen/Ollama tool selection (model support and
-   success vary; MCP alone doesn't make Ollama auto-discover tools).
+Implemented:
+
+- `inspect_python` and `inspect_csv` as a library and as MCP tools
+- typed results and output schemas
+- error contract
+- a `web_search` function that is permanently locked in this version
+
+Not implemented:
+
+- **Live web search.** `LIVE_SEARCH_RELEASED = False`, and the Phase 3C review has not happened.
+- Any write or edit tool, other file types, an operating-system sandbox.
+
+How SamToolkit is used elsewhere: langchain-harness-lab launches this repository's unchanged `server.py`
+over stdio. It uses its own `.venv` and only `SAM_TOOLKIT_WORKSPACE=examples/`, and allows only
+`inspect_python` and `inspect_csv`. The `web_search` tool is not registered there. A human must approve
+every call.
+
+## Licence
+
+This project's source code is released under the [MIT Licence](LICENSE). The only dependency, `mcp`, is
+installed from PyPI under its own licence and is not copied into this repository. SamToolkit itself uses
+no model. The Qwen2.5-Coder model that the harness uses is covered by its own licence, described in
+the harness README, and not by this one.

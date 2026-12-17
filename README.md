@@ -11,12 +11,13 @@ AI Agent mode of [LocalCodePilot](https://github.com/yige-fei/Local-Code-Pilot).
 server work on their own, without either of those projects.
 
 **Status:** a personal project, v0.1.0, tested on one machine (macOS 14.4, Apple Silicon, Python 3.12.6).
-A fresh install from a `git clone` has not been verified (see [Limitations](#known-limitations)).
+The locked installation passed on the same Mac. See [Limitations](#known-limitations).
 
 ## Where to put it
 
 On its own, SamToolkit can live anywhere. **When used with langchain-harness-lab** (and so with
-LocalCodePilot's AI Agent mode), it must be at this exact path, because the harness hardcodes it:
+LocalCodePilot's AI Agent mode), keep `sam-toolkit-mcp` beside `langchain-harness-lab`.
+The owner can set `LCP_TOOLBOX_ROOT` for LocalCodePilot. The default layout is
 
 ```
 ~/MCP-Toolbox/sam-toolkit-mcp/          this repository
@@ -33,17 +34,47 @@ programs from that location to run; see the harness README.
 - Internet access once, to install the one dependency (`mcp>=2,<3`; tested with `mcp` 2.3.0)
 - No Docker, Node.js, Ollama or cloud accounts needed for the tests or the MCP smoke test
 
+On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual environment
+on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
+The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
+directory. The public default branch may differ. Use public PyPI and no extra indexes.
+This checks installation on one machine. A clean machine, other platforms, real agent
+execution and sandbox enforcement remain unverified for this revision.
+
+To reproduce the checkout from a local repository containing this revision, set
+`SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
+path. Use the fixed sibling directory names for the agent components.
+
 ```bash
-git clone https://github.com/yige-fei/sam-toolkit-mcp.git ~/MCP-Toolbox/sam-toolkit-mcp
-cd ~/MCP-Toolbox/sam-toolkit-mcp
-/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -m venv .venv
+git clone --no-local --no-checkout "$SOURCE" "$DEST"
+git -C "$DEST" switch --detach "$REV"
+cd "$DEST"
+```
+
+From the SamToolkit checkout root:
+
+```bash
+/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -I -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.lock.txt
+.venv/bin/python -m pip install --no-deps -e .
+.venv/bin/python -m pip check
 source .venv/bin/activate
-python -m pip install -e .
+```
+
+The library declares MCP 2.x compatibility. The tested installation pins MCP 2.3.0
+and 27 transitive dependencies before linking the local source. Keep both install
+steps. The isolated build uses setuptools 84.2.1, wheel 0.48.0 and packaging 26.4.
+All runtime versions matched, pip check passed and the editable import resolved to
+this checkout's `src/sam_toolkit`. Three packaging tests passed.
+
+### Separate offline verification after activation
+
+```bash
 python -m unittest discover -s tests -v
 python smoke_test.py
 ```
 
-`pip install -e .` installs the package in editable mode, together with `mcp>=2,<3`. `smoke_test.py`
+`smoke_test.py`
 launches `server.py` through the MCP SDK client. It checks real stdio MCP tool discovery, two tool calls
 and the rejection of a `../` traversal attempt.
 
@@ -142,12 +173,9 @@ server's stderr.
   of the file's content.
 - **Server logs may contain absolute paths.** Tracebacks for unexpected errors
   are written to the server's stderr; treat those logs as private.
-- **Fixed path when used by the harness.** langchain-harness-lab requires
-  `~/MCP-Toolbox/sam-toolkit-mcp` and its `.venv` (see "Where to put it").
-- **Fresh install not verified.** The steps above have not been re-run on a
-  clean machine. What has been verified is that a copy containing only this
-  repository's files passes the full test suite and the smoke test, using the
-  existing environment.
+- The harness requires the fixed sibling layout above and the python.org interpreter.
+- The lock pins versions without artifact hashes. The full suite and stdio smoke result
+  below the installation steps are historical. Filesystem containment remains application-level.
 
 ## Typed results and output schemas
 

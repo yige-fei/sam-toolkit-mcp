@@ -10,8 +10,9 @@ It is the tool provider for the supervised agent in
 AI Agent mode of [LocalCodePilot](https://github.com/yige-fei/Local-Code-Pilot). The library and the
 server work on their own, without either of those projects.
 
-**Status:** a personal project, v0.1.0, tested on one machine (macOS 14.4, Apple Silicon, Python 3.12.6).
-The locked installation passed on the same Mac. See [Limitations](#known-limitations).
+**Experimental portfolio snapshot · R1.4. Full functional acceptance is withheld.**
+The v0.1.0 server returned correct structured CSV data in a human-approved run. The agent displayed a fallback.
+See the [case study, test results, limitations and troubleshooting guide](EVIDENCE.md).
 
 ## Where to put it
 
@@ -26,7 +27,7 @@ The owner can set `LCP_TOOLBOX_ROOT` for LocalCodePilot. The default layout is
 
 For the harness, create `.venv` with the python.org Python 3.12 installer
 (`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12`). The harness sandbox only allows
-programs from that location to run; see the harness README.
+the framework and approved virtual environment interpreter paths. See the Harness README.
 
 ## Prerequisites
 
@@ -38,8 +39,8 @@ On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual envi
 on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
 The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
 directory. The public default branch may differ. Use public PyPI and no extra indexes.
-This checks installation on one machine. A clean machine, other platforms, real agent
-execution and sandbox enforcement remain unverified for this revision.
+R1.1B verified installation on this one Mac. Later runs exercised real sandbox profiles and
+part of the agent workflow. Independent clean-machine and cross-platform verification remain open.
 
 To reproduce the checkout from a local repository containing this revision, set
 `SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
@@ -78,9 +79,10 @@ python smoke_test.py
 launches `server.py` through the MCP SDK client. It checks real stdio MCP tool discovery, two tool calls
 and the rejection of a `../` traversal attempt.
 
-Result on 2026-11-26: **80 tests OK**, and the smoke test printed
-`PASS: real MCP stdio discovery, 2 tool calls, traversal rejection`. The web-search tests mock all HTTP,
-so no request is sent.
+R1.2 passed 80/80 Python tests and real stdio smoke checks with two tools. HTTP tests use mocks.
+The later [attended A2 run](EVIDENCE.md) verified all CSV fields after a human grant.
+The supervisor owns approval in the integrated flow. A standalone MCP client must provide
+its own authorization controls. SamToolkit does not ask the human itself.
 
 ## Try the library *without* MCP
 
@@ -163,8 +165,8 @@ server's stderr.
 
 ### Known limitations
 
-- **No operating-system sandbox.** The checks are ordinary Python path checks
-  that run in your user account; they are not a container or permission jail.
+- **Standalone execution.** Python checks the paths. A Harness-launched server also inherits
+  the agent sandbox, which permits general reads.
 - **Not race-free.** A file could be swapped between the check and the read.
 - **Everything in the workspace is readable.** Any `.py` or `.csv` file inside
   it, including ones that contain secrets, can be returned to the client.
@@ -174,8 +176,7 @@ server's stderr.
 - **Server logs may contain absolute paths.** Tracebacks for unexpected errors
   are written to the server's stderr; treat those logs as private.
 - The harness requires the fixed sibling layout above and the python.org interpreter.
-- The lock pins versions without artifact hashes. The full suite and stdio smoke result
-  below the installation steps are historical. Filesystem containment remains application-level.
+- The lock pins versions without artifact hashes. Filesystem containment remains application-level.
 
 ## Typed results and output schemas
 
